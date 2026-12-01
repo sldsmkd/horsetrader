@@ -41,6 +41,38 @@ def load() -> dict[str, Period]:
 
 
 @functools.cache
+def load_contents() -> dict[str, list[str]]:
+    """EN pickup-list replacements, keyed by ``banner-<id>``.
+
+    Read from an optional ``en.contents`` list of entity stable keys
+    (``support-…`` / ``trainee-…``). Present only where Global reshuffled a
+    JP banner (e.g. the 2nd Anniversary merge of JP ``banner-30155`` into
+    ``banner-30151``): the list *replaces* the Gametora-derived JP pickups
+    wholesale, so it reads as the publisher's own pickup list. Shape-checked
+    only here; resolving the keys to entities is the `Banners` model's.
+    """
+    source = store.source()
+    out: dict[str, list[str]] = {}
+    for key in store.select(_KEY_PATTERN):
+        en_block = store.overlay(key, "en")
+        if en_block is None or "contents" not in en_block:
+            continue
+        contents = en_block["contents"]
+        if (
+            not isinstance(contents, list)
+            or not contents
+            or not all(isinstance(c, str) for c in contents)
+        ):
+            raise ValueError(
+                f"{source}: banner {key!r} en.contents must be a non-empty list of "
+                f"stable keys; got {contents!r}"
+            )
+        out[str(key)] = list(contents)
+    logger.info("Loaded EN contents overrides for %d banners", len(out))
+    return out
+
+
+@functools.cache
 def load_rewards() -> dict[str, dict]:
     """Curated per-banner rewards, keyed by ``banner-<id>``.
 

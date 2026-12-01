@@ -103,11 +103,13 @@ mission-00301:                                   # p1 countdown 第1弾
   en: {name: "2nd Anniversary Celebration Part 1", duration: P10D, start: 2026-11-21T22:00:00+00:00}
   login: [150, 150, 150, 150, 150, 150, 150, 150, 150, 150]
 mission-00302:                                   # p2 main 第2弾
-  en: {name: "2nd Anniversary Celebration Part 2", duration: P10D}
+  # December 2026 schedule: Part 2 begins Dec 1 (the anniversary day).
+  en: {name: "2nd Anniversary Celebration Part 2", duration: P10D, start: 2026-12-01T22:00:00+00:00}
   login: [300, 300, 300, 300, 300, 300, 300, 300, 300, 300]
   present: 3000                                   # Cygames "6000 jewels" = 3000 login + 3000 present
 mission-00303:                                   # p3 mid 第3弾
-  en: {name: "2nd Anniversary Celebration Part 3", duration: P15D}
+  # December 2026 schedule: Part 3 begins Dec 14 (Part 4 Dec 20 is reward-less, not modelled).
+  en: {name: "2nd Anniversary Celebration Part 3", duration: P15D, start: 2026-12-14T22:00:00+00:00}
   login: [150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150]
   ssr_selectors: 1                               # free SSR exchange voucher (引換券)
 

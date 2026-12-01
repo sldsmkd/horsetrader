@@ -787,15 +787,64 @@ banner-30149:
     end: 2026-12-02T21:59:00+00:00
   rewards:
     pulls: 6  # Maruzensky + Nishino Flower (SSR) - source HH.5.16
+
+# December 2026 release schedule
+banner-30150:
+  # 2nd Anniversary Pretty Derby Scout: Mr. C.B. + Twin Turbo
+  en:
+    start: 2026-12-01T22:00:00+00:00
+    end: 2026-12-25T21:59:00+00:00
 banner-30151:
+  # 2nd Anniversary Support Card Scout. Global folded JP banner-30155 (Hishi
+  # Akebono SR + Progenitors and Guides SSR) into this one — pickup list per
+  # umamusume.com news 1191.
+  en:
+    start: 2026-12-01T22:00:00+00:00
+    end: 2026-12-25T21:59:00+00:00
+    contents:
+      - support-30137-ancestors-guides
+      - support-30134-mejiro-ramonu
+      - support-20056-jungle-pocket
+      - support-20057-mejiro-dober
+      - support-20058-symboli-rudolf
+      - support-20059-agnes-tachyon
+      - support-20060-hishi-akebono
   rewards:
     pulls: 120  # Mejiro Ramonu (SSR) - source HH.5.16
 banner-30152:
+  # Daiichi Ruby trainee banner, co-released with Pisces Cup
+  en:
+    start: 2026-12-14T22:00:00+00:00
+    end: 2026-12-24T21:59:00+00:00
   rewards:
     pulls: 11  # Daiichi Ruby (Original) - source HH.5.16
+banner-30153:
+  # Oguri Cap and Sirius Symboli support banner, co-released with banner-30152
+  # (art on the EN CDN at the Dec 13 notice instant)
+  en:
+    start: 2026-12-14T22:00:00+00:00
+    end: 2026-12-24T21:59:00+00:00
+banner-30154:
+  # Symboli Kris S trainee banner
+  en:
+    start: 2026-12-20T22:00:00+00:00
+    end: 2026-12-29T21:59:00+00:00
 banner-30155:
+  # JP-only on Global: its whole pickup list (Hishi Akebono SR + Progenitors
+  # and Guides SSR) shipped on banner-30151 instead (news 1191).
+  predictable: false
   rewards:
     pulls: 10  # Ancestors and Guides (SSR) - source HH.5.16
+banner-30156:
+  # Mejiro Ardan and Sakura Chiyono O trainee banner
+  en:
+    start: 2026-12-27T22:00:00+00:00
+    end: 2027-01-08T21:59:00+00:00
+banner-30157:
+  # Nice Nature and Mejiro McQueen support banner, co-released with banner-30156
+  en:
+    start: 2026-12-27T22:00:00+00:00
+    end: 2027-01-08T21:59:00+00:00
 
 # Gyaru Week
 banner-30163:

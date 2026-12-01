@@ -1,0 +1,11 @@
+## FACTOR STUDIES — EN overlay ##
+#
+# EN-server windows for Agnes Tachyon's Sparks for Science (JP アグネスタキオンの
+# 因子研究, "tachyons"), keyed by the wikiru-scrape stable key `factorstudies-NNN`.
+# An occurrence absent here stays predicted.
+
+factorstudies-001:
+  # December 2026 schedule: first Global run
+  en:
+    start: 2026-12-20T22:00:00+00:00
+    end: 2026-12-29T21:59:00+00:00

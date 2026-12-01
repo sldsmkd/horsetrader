@@ -158,6 +158,51 @@ class Banners(Events[Banner], metaclass=SingletonMeta):
             raise ValueError(
                 f"curated rewards declared for banner(s) with no model: {sorted(missing)}"
             )
+        missing = {key for key in Static().banner_contents() if key not in self}
+        if missing:
+            raise ValueError(
+                f"curated EN contents declared for banner(s) with no model: {sorted(missing)}"
+            )
+
+    @staticmethod
+    def _apply_curated_contents(banners: list[Banner]) -> None:
+        """Replace a banner's JP pickups with its curated EN ``en.contents`` list.
+
+        Global occasionally reshuffles JP banners (the 2nd Anniversary folded JP
+        ``banner-30155`` into ``banner-30151``); Gametora stays JP-shaped, so
+        the curated list wins wholesale. Each key must resolve to an entity of
+        the banner's own kind — support banners take supports, trainee banners
+        take trainees — or the pipeline fails loud (curated data). Rate
+        overrides survive only for keys still on the banner; a card added here
+        carries no override (its EN rate isn't published per-card).
+        """
+        curated = Static().banner_contents()
+        if not curated:
+            return
+        by_key = {str(b.key): b for b in banners}
+        for key, entity_keys in curated.items():
+            banner = by_key.get(key)
+            if banner is None:
+                continue  # existence is the collection's check (_validate_collection)
+            if isinstance(banner, SupportBanner):
+                kind, lookup = "support", Supports()
+            else:
+                kind, lookup = "trainee", Trainees()
+            contents: list[Trainee | Support] = []
+            for entity_key in entity_keys:
+                entity = lookup.get(entity_key)
+                if entity is None:
+                    raise ValueError(
+                        f"{store.source()}: banner {key!r} en.contents entry "
+                        f"{entity_key!r} is not a known {kind}"
+                    )
+                contents.append(entity)
+            kept = {c.key for c in contents}
+            banner.contents = contents
+            banner.rate_overrides = {
+                k: v for k, v in banner.rate_overrides.items() if k in kept
+            }
+            banner.references.add(store.source())
 
     @staticmethod
     def _stamp_curated_rewards(banners: list[Banner]) -> None:
@@ -215,6 +260,7 @@ class Banners(Events[Banner], metaclass=SingletonMeta):
                     references=references,
                 )
             )
+        self._apply_curated_contents(banners)
         stamp_first_original_rewards(banners)
         self._stamp_curated_rewards(banners)
         return banners

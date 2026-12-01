@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 
 from horsetrader.core import Period
+from horsetrader.extractors.static import Static, store
 from horsetrader.models.media import Image
 from horsetrader.models.rewards import stamp_factor_studies_rewards
 from horsetrader.output._records import FactorStudiesRecord
@@ -36,12 +37,22 @@ class FactorStudies(WikiruEvent):
 class FactorStudiesEvents(WikiruEvents[FactorStudies]):
     _HEADING = "アグネスタキオンの因子研究"
     _KEY_PREFIX = "factorstudies"
-    # Provisional EN label until an EN occurrence ships.
-    _EN_NAME = "Factor Studies of Agnes Tachyon"
+    # Cygames' official EN label, from the first Global run (Dec 2026 schedule).
+    _EN_NAME = "Agnes Tachyon's Sparks for Science"
     _MODEL = FactorStudies
 
     def search(self, query) -> list[FactorStudies]:
         return super().search(query)
+
+    def _enrichers(self):
+
+        def _add_utc_period(study: FactorStudies) -> None:
+            period = Static().factor_studies_period(str(study.key))
+            if period is not None:
+                study.periods.append(period)
+                study.references.add(store.source())
+
+        return (_add_utc_period,)
 
     def _fetch_primary(self) -> list[FactorStudies]:
         studies = self._build_events()

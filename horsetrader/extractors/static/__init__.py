@@ -8,6 +8,7 @@ from . import anniversaries as _anniversaries
 from . import banners as _banners
 from . import champions_meetings as _champions_meetings
 from . import christmas as _christmas
+from . import factor_studies as _factor_studies
 from . import golden_week as _golden_week
 from . import main_story as _main_story
 from . import marketing as _marketing
@@ -150,9 +151,23 @@ class Static(metaclass=SingletonMeta):
         """
         return _banners.load_rewards()
 
+    def banner_contents(self) -> dict[str, list[str]]:
+        """Curated EN pickup-list replacements (entity stable keys), keyed by
+        ``banner-<id>``.
+
+        Only banners Global reshuffled away from JP appear; the list replaces
+        the JP pickups wholesale. Resolution to entities is the `Banners`
+        collection's.
+        """
+        return _banners.load_contents()
+
     def cm_period(self, key: str) -> Period | None:
         """UTC Period for the EN Champions Meeting with this key, or None if not curated."""
         return _champions_meetings.load().get(key)
+
+    def factor_studies_period(self, key: str) -> Period | None:
+        """UTC Period for the EN Factor Studies occurrence with this key, or None if not curated."""
+        return _factor_studies.load().get(key)
 
     def legend_race_period(self, key: str) -> Period | None:
         """UTC Period for the EN Legend Race with this key, or None if not curated."""
