@@ -58,9 +58,9 @@ Notes that are load-bearing, not cosmetic:
 
 - **Entity ids stay in the body.** The game id is the genuinely stable anchor;
   the prefix is added at construction via a `KEY_PREFIX` ClassVar on each entity
-  model. The slug after it is human-readable garnish (banner pickups still match
-  characters on the bare slug, so the banner index strips `char-` before
-  matching — see [`banner.py`](../../horsetrader/models/events/banner.py)).
+  model. The slug after it is human-readable garnish (banner pickups resolve
+  by the Gametora master id in `correlations`, never the slug — see
+  [`banner.py`](../../horsetrader/models/events/banner.py)).
 - **Calendar beats are first-class event types, not synthetic anchors.**
   Holidays and anniversaries now bake as `holiday` / `anniversary` records with
   their own stable keys. Golden Week, New Year, and proven marketing tie-ins all
@@ -377,18 +377,20 @@ invalidates every cached Chrome-rendered page that carries a time.
 
 ## Banner contents matching
 
-When a `Banner` payload lists pickup characters / trainees / supports,
-matching to live entities follows fixed rules. These live in the entity
-code but the matching rules are part of the data contract:
+When a `Banner` payload lists pickup trainees / supports, matching to live
+entities follows fixed rules. These live in the entity code but the matching
+rules are part of the data contract:
 
-- **Trainees:** index by `(character slug, CostumeVariants)` — the bare slug,
-  i.e. the character key with its `char-` prefix stripped, since pickups are
-  matched on the slugified pickup name. Fall back to the canonical (`DEFAULT`)
-  variant when the variant lookup fails.
-- **Supports — new cards:** match by release date.
-- **Supports — reruns:** match by **max release date before** the banner
-  start. (The pickup is whichever support of that name was current.)
-- **Welfare supports are excluded by design** — they're not gacha pulls.
+- **By master id, exactly.** Each Gametora pickup row's thumbnail names the
+  entity outright — `support_card_s_{support_id}` for supports,
+  `chara_stand_{chara_id}_{card_id}` for trainees — and the extractor emits
+  `(kind, id)`. The model resolves it against each entity's
+  `correlations["gametora"]`. No name, costume-descriptor or rarity/type
+  matching (the pre-2026-12 page carried only names, which needed slug
+  indexes, rerun-by-release-date and welfare exclusion; ids make all of that
+  moot).
+- **A miss is a warning, not a guess.** An unresolved id is a card or trainee
+  not yet ingested; it's skipped with a warning.
 
-Don't loosen these to "name-only fuzzy match." Drift in the source data
-shows up as a missing match, and that's the signal you want.
+Don't loosen these to name matching. Drift in the source data shows up as a
+missing match, and that's the signal you want.

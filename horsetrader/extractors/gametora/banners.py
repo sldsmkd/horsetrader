@@ -3,38 +3,16 @@ from typing import Sequence
 
 from lxml import html
 
-from horsetrader.core import SingletonMeta
-from horsetrader.enums import CacheTime, Sources, SupportRarity, SupportType
+from horsetrader.core import JST, SingletonMeta, Period
+from horsetrader.enums import CacheTime, Sources
 from horsetrader.extractors.helpers import xpath_all, xpath_attr, xpath_first
 from horsetrader.info import Logger
 from horsetrader.semantics import transcend
 from horsetrader.transport import UmaClient
 
-from .dates import parse_period
+from .dates import DL_LABELS_EN, rendered_dl_period
 
 logger = Logger.get(__name__)
-
-# Gametora uses "Friend" for what we call PAL
-_SUPPORT_TYPE_ALIAS: dict[str, SupportType] = {"friend": SupportType.PAL}
-
-
-def _parse_support_rarity(raw: str | None) -> SupportRarity | None:
-    if raw is None:
-        return None
-    try:
-        return SupportRarity[raw.upper()]
-    except KeyError:
-        return None
-
-
-def _parse_support_type(raw: str | None) -> SupportType | None:
-    if raw is None:
-        return None
-    normed = raw.lower()
-    try:
-        return SupportType(normed)
-    except ValueError:
-        return _SUPPORT_TYPE_ALIAS.get(normed)
 
 
 _GAMETORA_BASE_URL = "https://gametora.com"
@@ -45,19 +23,23 @@ _BANNER_MAIN_EXPR = "//main"
 _BANNER_DIV_EXPR = (
     './/div[@id and .//img[contains(@src, "/images/umamusume/gacha/img_bnr_gacha_")]]'
 )
-_BANNER_TYPE_EXPR = (
-    './/div[normalize-space(text())="Support Card Gacha"'
-    ' or normalize-space(text())="Character Gacha"][1]'
-)
 _BANNER_IMG_EXPR = './/img[contains(@src, "/images/umamusume/gacha/img_bnr_gacha_")][1]'
 _PICKUP_ROW_EXPR = ".//ul//li"
-_PICKUP_NAME_EXPR = './/span[contains(@class, "gacha_link_alt")][1]'
-_DESCRIPTOR_PATTERN = re.compile(r"^(?P<name>.+?)\s*\((?P<descriptor>[^)]+)\)\s*$")
-_SUPPORT_DESCRIPTOR_PATTERN = re.compile(
-    r"^(?P<rarity>SSR|SR|R)\s+(?P<type>Speed|Stamina|Power|Guts|Wit|Pal|Group|Friend)$",
-    re.IGNORECASE,
-)
+_PICKUP_THUMB_EXPR = ".//img/@src"
+
+# Each pickup row's thumbnail names the entity outright — Gametora's
+# 2026-12 redesign dropped the "Support Card Gacha" / "Character Gacha" label
+# and the "(SSR Speed)" descriptor, but the thumbnail carries the master id:
+# support card art is `support_card_s_{support_id}`, trainee art is
+# `chara_stand_{chara_id}_{card_id}` (card_id = the trainee id).
+_SUPPORT_THUMB_PATTERN = re.compile(r"/supports/support_card_s_(?P<id>\d+)\.png")
+_TRAINEE_THUMB_PATTERN = re.compile(r"/characters/thumb/chara_stand_\d+_(?P<id>\d+)\.png")
 _RATE_PATTERN = re.compile(r"(?P<rate>\d+(?:\.\d+)?)\s*%")
+
+# Golden Week specials Gametora lists with no pickups at all, so the type
+# can't be read off a pickup thumbnail. Typed from the pre-redesign page's
+# "Character Gacha" label; the model whitelists them as content-less.
+_PICKUPLESS_TYPES: dict[int, str] = {30264: "trainee", 30434: "trainee"}
 
 
 def _parse_rate(raw: str) -> float | None:
@@ -70,48 +52,38 @@ def _parse_rate(raw: str) -> float | None:
 def parse_pickups(node: html.HtmlElement) -> list[dict]:
     """Extract pickup entries from a banner node.
 
-    Returns dicts with ``name``, ``descriptor``, ``is_new``,
-    ``support_rarity``, and ``support_type``. The ``name`` is the bare
-    character/card name with the descriptor stripped out.
+    Returns dicts with ``kind`` (``"support"`` / ``"trainee"``), the entity
+    master ``id`` read off the row thumbnail, the display ``name``, ``is_new``
+    and ``rate``. A row whose thumbnail names neither kind is skipped.
     """
     pickups: list[dict] = []
     for row in xpath_all(node, _PICKUP_ROW_EXPR):
-        name_node = xpath_first(row, _PICKUP_NAME_EXPR)
-        if name_node is None:
+        kind = entity_id = None
+        for src in row.xpath(_PICKUP_THUMB_EXPR):
+            if m := _SUPPORT_THUMB_PATTERN.search(src):
+                kind, entity_id = "support", int(m.group("id"))
+                break
+            if m := _TRAINEE_THUMB_PATTERN.search(src):
+                kind, entity_id = "trainee", int(m.group("id"))
+                break
+        if kind is None:
             continue
-        raw_name = " ".join(name_node.text_content().split())
-        if not raw_name:
-            continue
-
-        row_text = row.text_content()
-        is_new = bool(re.search(r"\bnew\b", row_text, re.IGNORECASE))
-
-        name = raw_name
-        descriptor: str | None = None
-        support_rarity: SupportRarity | None = None
-        support_type: SupportType | None = None
-
-        m = _DESCRIPTOR_PATTERN.match(raw_name)
-        if m is not None:
-            name = m.group("name").strip()
-            descriptor = m.group("descriptor").strip()
-            if descriptor is not None:
-                sm = _SUPPORT_DESCRIPTOR_PATTERN.match(descriptor)
-                if sm is not None:
-                    support_rarity = _parse_support_rarity(sm.group("rarity"))
-                    support_type = _parse_support_type(sm.group("type"))
-
+        row_text = " ".join(row.text_content().split())
         pickups.append(
             {
-                "name": name,
-                "descriptor": descriptor,
-                "is_new": is_new,
+                "kind": kind,
+                "id": entity_id,
+                "name": row_text,
+                "is_new": bool(re.search(r"\bnew\b", row_text, re.IGNORECASE)),
                 "rate": _parse_rate(row_text),
-                "support_rarity": support_rarity,
-                "support_type": support_type,
             }
         )
     return pickups
+
+
+def parse_period(node: html.HtmlElement) -> Period:
+    """The banner's JST `Period` from its rendered Start/End fields."""
+    return rendered_dl_period(node, DL_LABELS_EN, JST)
 
 
 @transcend
@@ -141,19 +113,21 @@ class GametoraBanners(metaclass=SingletonMeta):
                 continue
             banner_id = int(raw_id)
 
-            type_node = xpath_first(node, _BANNER_TYPE_EXPR)
-            if type_node is None:
-                continue
-            kind = " ".join(type_node.text_content().split())
-            if kind == "Support Card Gacha":
-                banner_type = "support"
-            elif kind == "Character Gacha":
-                banner_type = "trainee"
+            pickups = parse_pickups(node)
+            kinds = {p["kind"] for p in pickups}
+            if len(kinds) == 1:
+                banner_type = kinds.pop()
+            elif not kinds and banner_id in _PICKUPLESS_TYPES:
+                banner_type = _PICKUPLESS_TYPES[banner_id]
             else:
+                logger.warning(
+                    "Skipping banner %s: cannot type from pickups %s",
+                    banner_id, sorted(kinds) or "(none)",
+                )
                 continue
 
             try:
-                period = parse_period(node.text_content())
+                period = parse_period(node)
             except ValueError as exc:
                 logger.warning("Skipping banner %s: %s", banner_id, exc)
                 continue
@@ -175,7 +149,7 @@ class GametoraBanners(metaclass=SingletonMeta):
                     "period": period,
                     "banner_type": banner_type,
                     "image_url": image_url,
-                    "pickups": parse_pickups(node),
+                    "pickups": pickups,
                     "correlations": {Sources.GAMETORA.value: banner_id},
                     "references": [BANNER_INDEX_URL],
                 }

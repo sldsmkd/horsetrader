@@ -1,7 +1,4 @@
-import re
-from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
 from math import isclose
 from typing import Any
 
@@ -9,14 +6,14 @@ from ethicrawl import ResourceList
 from msgspec import UNSET
 
 from horsetrader.core import Config, Period, Periods, SingletonMeta, StableKey
-from horsetrader.enums import CostumeVariants, SupportRarity, SupportType
+from horsetrader.enums import Sources, SupportRarity
 from horsetrader.extractors.gametora import Gametora
 from horsetrader.extractors.gametora.banners import BANNER_INDEX_URL
 from horsetrader.extractors.static import Static, store
 from horsetrader.info import Logger
 from horsetrader.models.config import load_gacha_config
 from horsetrader.models.core import References
-from horsetrader.models.entities import Character, Support, Supports, Trainee, Trainees
+from horsetrader.models.entities import Support, Supports, Trainee, Trainees
 from horsetrader.models.media import CurrenChan, Image, ImageRequest
 from horsetrader.models.rewards import (
     Rewards,
@@ -31,20 +28,9 @@ from .events import Events
 
 logger = Logger.get(__name__)
 
-_NON_ALNUM = re.compile(r"[^a-z0-9]+")
-_NON_ALNUM_STRICT = re.compile(r"[^a-z0-9]")
-
 # Special Golden Week banners Gametora lists with no pickups — expected to be
 # content-less, so they don't trip the "no resolvable contents" check.
 _GOLDEN_WEEK_PICKUPLESS = {"banner-30434", "banner-30264"}
-
-
-def _slugify(value: str) -> str:
-    return _NON_ALNUM.sub("-", value.lower()).strip("-")
-
-
-def _canonical(value: str) -> str:
-    return _NON_ALNUM_STRICT.sub("", value.lower())
 
 
 @daitaku
@@ -105,16 +91,7 @@ class TraineeBanner(Banner):
         return TraineeBannerRecord(**self._banner_fields(period))
 
 
-_TraineeKey = tuple[str, CostumeVariants]
-_TraineeIndexes = tuple[dict[_TraineeKey, Trainee], dict[_TraineeKey, Trainee]]
-
-_SupportKey = tuple[str, SupportRarity, SupportType]
-_SupportKind = tuple[SupportRarity, SupportType]
-_SupportIndexes = tuple[
-    dict[_SupportKey, list[Support]],
-    dict[_SupportKey, list[Support]],
-    dict[_SupportKind, list[Support]],
-]
+_IdIndex = dict[tuple[str, int], Trainee | Support]
 
 
 @daitaku
@@ -211,8 +188,7 @@ class Banners(Events[Banner], metaclass=SingletonMeta):
     def _fetch_primary(self) -> list[Banner]:
         records = list(Gametora().banners())
         images = self._process_images(records)
-        trainee_idx = self._build_trainee_indexes()
-        support_idx = self._build_support_indexes()
+        by_id = self._build_id_index()
 
         banners: list[Banner] = []
         for record in records:
@@ -223,9 +199,7 @@ class Banners(Events[Banner], metaclass=SingletonMeta):
                     record.get("banner_type"), record.get("key"),
                 )
                 continue
-            contents, rate_overrides = self._resolve_contents(
-                banner_class, record, trainee_idx, support_idx
-            )
+            contents, rate_overrides = self._resolve_contents(record, by_id)
             art = images.get(record["image_url"])
             references = References(record.get("references", []))
             if art is not None:
@@ -261,35 +235,30 @@ class Banners(Events[Banner], metaclass=SingletonMeta):
             return {}
         return CurrenChan().process(requests)
 
+    @staticmethod
     def _resolve_contents(
-        self,
-        banner_class: type[Banner],
-        record: dict,
-        trainee_idx: _TraineeIndexes,
-        support_idx: _SupportIndexes,
+        record: dict, by_id: _IdIndex
     ) -> tuple[list[Trainee | Support], dict[str, float]]:
-        record_key = record["key"]
+        """Resolve each pickup to its entity by the Gametora master id.
+
+        Gametora's pickup rows name the entity by id (read off the row
+        thumbnail), so resolution is an exact lookup — no name, costume or
+        rarity/type matching. A miss is a card or trainee we haven't ingested
+        yet: warned and skipped.
+        """
         contents: list[Trainee | Support] = []
         rate_overrides: dict[str, float] = {}
-
-        if banner_class is TraineeBanner:
-            for pickup in record.get("pickups", []):
-                trainee = self._resolve_trainee_pickup(pickup, record_key, trainee_idx)
-                if trainee is not None:
-                    contents.append(trainee)
-                    if override := self._rate_override(pickup, trainee):
-                        rate_overrides.update(override)
-        elif banner_class is SupportBanner:
-            banner_start = record["period"].start
-            for pickup in record.get("pickups", []):
-                support = self._resolve_support_pickup(
-                    pickup, banner_start, record_key, support_idx
+        for pickup in record.get("pickups", []):
+            atom = by_id.get((pickup["kind"], pickup["id"]))
+            if atom is None:
+                logger.warning(
+                    "No %s with gametora id %s for %s pickup %r",
+                    pickup["kind"], pickup["id"], record["key"], pickup["name"],
                 )
-                if support is not None:
-                    contents.append(support)
-                    if override := self._rate_override(pickup, support):
-                        rate_overrides.update(override)
-
+                continue
+            contents.append(atom)
+            if override := Banners._rate_override(pickup, atom):
+                rate_overrides.update(override)
         return contents, dict(sorted(rate_overrides.items()))
 
     @staticmethod
@@ -332,178 +301,12 @@ class Banners(Events[Banner], metaclass=SingletonMeta):
         return None
 
     @staticmethod
-    def _build_trainee_indexes() -> _TraineeIndexes:
-        by_slug: dict[_TraineeKey, Trainee] = {}
-        by_canonical: dict[_TraineeKey, Trainee] = {}
-        for t in Trainees().values():
-            # Pickups are matched by the slugified pickup name, which carries no
-            # key prefix — so index on the bare character slug, not the now
-            # `char-` prefixed stable key.
-            slug = t.character.key.removeprefix(Character.KEY_PREFIX)
-            by_slug[(slug, t.variant.variant)] = t
-            by_canonical[(_canonical(slug), t.variant.variant)] = t
-        return by_slug, by_canonical
-
-    @staticmethod
-    def _build_support_indexes() -> _SupportIndexes:
-        by_slug: dict[_SupportKey, list[Support]] = defaultdict(list)
-        by_canonical: dict[_SupportKey, list[Support]] = defaultdict(list)
-        by_kind: dict[_SupportKind, list[Support]] = defaultdict(list)
-        welfare_keys = {
-            reward
-            for record in Static().main_story()
-            for reward in record["rewards"]
-            if reward.startswith(Support.KEY_PREFIX)
-        }
-        for s in Supports().values():
-            if s.type is None or s.rarity == SupportRarity.UNKNOWN:
-                continue
-            # Main-story supports are permanent welfare rewards, not cards that
-            # can appear on a gacha banner. Leaving them in this index makes a
-            # rerun incorrectly select a newer welfare card over the older
-            # pullable card with the same character/rarity/type.
-            if str(s.key) in welfare_keys:
-                continue
-            by_kind[(s.rarity, s.type)].append(s)
-            if s.type == SupportType.GROUP:
-                # Group cards (e.g. "The Throne's Assemblage") have no single
-                # character, so they're keyed by the slug of their display name
-                # — which is also what the GROUP pickup row carries. Slug the
-                # EN-preferring form (`.display`), since the base payload is JP
-                # and the pickup name is English.
-                if s.display is None:
-                    continue
-                slug = _slugify(s.display.display)
-            elif s.character is not None:
-                # Bare character slug, not the `char-` prefixed key — see
-                # `_build_trainee_indexes`.
-                slug = s.character.key.removeprefix(Character.KEY_PREFIX)
-            else:
-                continue
-            by_slug[(slug, s.rarity, s.type)].append(s)
-            by_canonical[(_canonical(slug), s.rarity, s.type)].append(s)
-        return by_slug, by_canonical, by_kind
-
-    @staticmethod
-    def _resolve_trainee_pickup(
-        pickup: dict,
-        record_key: str,
-        indexes: _TraineeIndexes,
-    ) -> Trainee | None:
-        # Trainee resolution is single-pass — no rerun fallback. Name spelling
-        # is stable in Gametora's data, so a miss here usually means a new
-        # character we haven't ingested yet.
-        name = pickup["name"]
-        descriptor = pickup["descriptor"]
-
-        if descriptor is None:
-            costume = CostumeVariants.DEFAULT
-        else:
-            costume = CostumeVariants.from_en(descriptor)
-            if costume is None:
-                raise ValueError(
-                    f"Unknown costume descriptor {descriptor!r} in banner "
-                    f"{record_key}; add it to CostumeVariants and re-run"
-                )
-
-        by_slug, by_canonical = indexes
-        trainee = by_slug.get((_slugify(name), costume)) or by_canonical.get(
-            (_canonical(name), costume)
-        )
-        if trainee is None:
-            logger.warning(
-                "No trainee match for %s pickup %r (%s)",
-                record_key,
-                name,
-                descriptor,
-            )
-        return trainee
-
-    @staticmethod
-    def _resolve_support_pickup(
-        pickup: dict,
-        banner_start: datetime,
-        record_key: str,
-        indexes: _SupportIndexes,
-    ) -> Support | None:
-        name = pickup["name"]
-        rarity = pickup["support_rarity"]
-        sup_type = pickup["support_type"]
-
-        if rarity is None or sup_type is None:
-            logger.warning(
-                "Unresolvable rarity/type for %s pickup %r",
-                record_key,
-                name,
-            )
-            return None
-
-        by_slug, by_canonical, by_kind = indexes
-        candidates = by_slug.get(
-            (_slugify(name), rarity, sup_type)
-        ) or by_canonical.get((_canonical(name), rarity, sup_type), [])
-        if not candidates and sup_type == SupportType.GROUP:
-            # GROUP pickup copy is not a stable identity. Gametora has called
-            # support-30067 both "The Throne's Assemblage" and "Heirs to the
-            # Throne", while the card itself has no character key to match on.
-            # A newly released card is nevertheless unambiguous by the banner's
-            # original date plus rarity/type, so use those stable facts before
-            # treating the row as an unresolved collection label.
-            banner_date = banner_start.date()
-            released_today = [
-                s
-                for s in by_kind.get((rarity, sup_type), [])
-                if s.release.start.date() == banner_date
-            ]
-            if len(released_today) == 1:
-                return released_today[0]
-            if len(released_today) > 1:
-                logger.warning(
-                    "Ambiguous GROUP pickup %r on %s: %d %s cards released %s",
-                    name,
-                    record_key,
-                    len(released_today),
-                    rarity.name,
-                    banner_date,
-                )
-                return None
-        if not candidates:
-            # GROUP cards (e.g. "The Throne's Assemblage") are real cards with no
-            # single character, keyed by display-name slug above. An unresolved
-            # GROUP is either a not-yet-ingested group card or a collection/obtain
-            # label that names no single card — skip it quietly rather than warn.
-            if sup_type == SupportType.GROUP:
-                logger.debug(
-                    "Skipping unresolved GROUP pickup %r on %s", name, record_key
-                )
-                return None
-            logger.warning(
-                "No support match for %s pickup %r (%s %s)",
-                record_key,
-                name,
-                rarity.name,
-                sup_type.name,
-            )
-            return None
-
-        banner_date = banner_start.date()
-        for s in candidates:
-            if s.release.start.date() == banner_date:
-                return s
-
-        # Rerun — use the most recently originally released card.
-        before = [s for s in candidates if s.release.start < banner_start]
-        if before:
-            return max(before, key=lambda s: s.release.start)
-
-        logger.warning(
-            "No pre-banner support match for %s pickup %r (%s %s); all %d "
-            "candidates released after banner start %s",
-            record_key,
-            name,
-            rarity.name,
-            sup_type.name,
-            len(candidates),
-            banner_date,
-        )
-        return None
+    def _build_id_index() -> _IdIndex:
+        """Every trainee and support keyed by (kind, Gametora master id)."""
+        index: _IdIndex = {}
+        for kind, entities in (("trainee", Trainees()), ("support", Supports())):
+            for entity in entities.values():
+                gametora_id = entity.correlations.get(Sources.GAMETORA.value)
+                if gametora_id is not None:
+                    index[(kind, gametora_id)] = entity
+        return index

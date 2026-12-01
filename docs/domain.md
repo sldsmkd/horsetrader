@@ -348,8 +348,10 @@ Banner identity and media conventions:
 - **Key:** `<gametora-id>-banner` (e.g. `30002-banner`).
 - **Image:** `https://gametora.com/images/umamusume/gacha/img_bnr_gacha_{id}.png`.
 - **Type:** banners on the same Gametora page mix support and character
-  gachas — the extractor dispatches by Gametora's "Support Card Gacha" /
-  "Character Gacha" labels.
+  gachas — the extractor types each banner by its pickups' kind (support card
+  vs trainee thumbnail). Gametora's 2026-12 redesign dropped the explicit
+  "Support Card Gacha" / "Character Gacha" labels; the two pickupless Golden
+  Week specials are typed explicitly in the extractor.
 
 Contents-matching rules (which trainees / supports a banner pickups
 resolve to) are part of the data contract — they live in entity code but

@@ -5,11 +5,12 @@ renders from a UTC-pinned browser."""
 from datetime import datetime, timedelta
 
 import pytest
+from lxml import html
 
 from horsetrader.core import JST, UTC
 
 from .champions_meetings import GametoraChampionsMeetings
-from .dates import rendered_instant
+from .dates import DL_LABELS_EN, rendered_dl_period, rendered_instant
 from .legend_races import GametoraLegendRaces
 from .missions import GametoraMissions
 from .story import GametoraStory
@@ -24,17 +25,34 @@ def test_rendered_instant_rejects_aware_input():
         rendered_instant(datetime(2026, 11, 8, 20, 0, tzinfo=JST))
 
 
+def _dl_block(start_label: str, start: str, end_label: str, end: str):
+    return html.fromstring(
+        f"<div><dl><div><dt>{start_label}</dt><dd><span><span>{start}</span></span></dd></div>"
+        f"<div><dt>{end_label}</dt><dd>{end}</dd></div></dl></div>"
+    )
+
+
 def test_jp_mission_window_crosses_into_next_jst_day():
-    period = GametoraMissions._parse_jp_period("開始日時 2026年11月8日 20:00 終了日時 2026年11月15日 19:59")
+    block = _dl_block("開始", "2026年11月8日 20:00", "終了", "2026年11月15日 19:59")
+    period = GametoraMissions._parse_period(block, en=False)
+    assert period is not None
     assert period.start == datetime(2026, 11, 9, 5, 0, tzinfo=JST)
     assert period.start.utcoffset() == timedelta(hours=9)
     assert period.start + period.span == datetime(2026, 11, 16, 4, 59, tzinfo=JST)
 
 
 def test_en_mission_window_is_global_reset():
-    period = GametoraMissions._parse_en_period("Start: 5 Nov 2026, 15:00 End: 12 Nov 2026, 14:59")
+    block = _dl_block("Start", "5 Nov 2026 15:00", "End", "12 Nov 2026 14:59")
+    period = GametoraMissions._parse_period(block, en=True)
+    assert period is not None
     assert period.start == datetime(2026, 11, 5, 15, 0, tzinfo=UTC)
     assert period.start.utcoffset() == timedelta(0)
+
+
+def test_rendered_dl_reads_gametora_sept():
+    block = _dl_block("Start", "10 Sept 2021 3:00", "End", "20 Sept 2021 2:59")
+    period = rendered_dl_period(block, DL_LABELS_EN, JST)
+    assert period.start == datetime(2021, 9, 10, 12, 0, tzinfo=JST)
 
 
 def test_legend_race_window_is_jp_noon_drop():

@@ -11,7 +11,7 @@ from horsetrader.info import Logger
 from horsetrader.semantics import transcend
 from horsetrader.transport import UmaClient
 
-from .dates import rendered_instant
+from .dates import DL_LABELS_EN, DL_LABELS_JA, rendered_dl_period
 
 logger = Logger.get(__name__)
 
@@ -46,23 +46,16 @@ _REWARD_AMOUNT_PATTERN = re.compile(r"x(\d+)")
 _REWARD_SUPPORT_IMG_EXPR = './/img[contains(@src, "/supports/support_card_s_")]'
 _REWARD_SUPPORT_ID_PATTERN = re.compile(r"/supports/support_card_s_(\d+)")
 
-# JP block carries 開始日時/終了日時 and a <b> title.
-_JP_BLOCK_EXPR = (
-    './/div[.//img[contains(@src, "tex_campaign_mission_logo_")] '
-    'and contains(., "開始日時")]'
+# One mission card = the outermost div holding exactly one campaign logo (its
+# parent holds several). It carries the title, the rendered Start/End
+# definition list, and the reward rows. Gametora's 2026-12 redesign replaced the
+# old inline "開始日時" / "Start:" prose with that list on both locales.
+_LOGO_IMG = 'img[contains(@src, "tex_campaign_mission_logo_")]'
+_BLOCK_EXPR = (
+    f".//div[count(.//{_LOGO_IMG})=1 and count(../descendant::{_LOGO_IMG})>1]"
 )
 _JP_TITLE_EXPR = ".//b[1]"
-_JP_DATETIME_PATTERN = re.compile(r"(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2})")
-
-# EN block carries Start:/End: and a <div lang="en"><b> title.
-_EN_BLOCK_EXPR = (
-    './/div[.//img[contains(@src, "tex_campaign_mission_logo_")] '
-    'and contains(., "Start:")]'
-)
 _EN_TITLE_EXPR = './/div[@lang="en"]/b'
-# Gametora EN uses "Sept" (non-standard) for September; normalise before parsing.
-_EN_DATETIME_PATTERN = re.compile(r"(\d{1,2}\s+\w+\s+\d{4}),\s*(\d{1,2}:\d{2})")
-_EN_DATETIME_FMT = "%d %b %Y %H:%M"
 
 
 def _absolute_url(path: str) -> str:
@@ -118,34 +111,12 @@ class GametoraMissions(metaclass=SingletonMeta):
         return ids
 
     @staticmethod
-    def _parse_jp_period(block_text: str) -> Period | None:
-        collapsed = " ".join(block_text.replace("\xa0", " ").split())
-        matches = _JP_DATETIME_PATTERN.findall(collapsed)
-        if len(matches) < 2:
-            return None
+    def _parse_period(block, *, en: bool) -> Period | None:
+        labels, zone = (DL_LABELS_EN, UTC) if en else (DL_LABELS_JA, JST)
         try:
-            start = rendered_instant(datetime.strptime(matches[0], "%Y年%m月%d日 %H:%M")).astimezone(JST)
-            end = rendered_instant(datetime.strptime(matches[1], "%Y年%m月%d日 %H:%M")).astimezone(JST)
+            return rendered_dl_period(block, labels, zone)
         except ValueError:
             return None
-        if end < start:
-            return None
-        return Period(start=start, span=end - start)
-
-    @staticmethod
-    def _parse_en_period(block_text: str) -> Period | None:
-        collapsed = " ".join(block_text.replace("\xa0", " ").replace("Sept ", "Sep ").split())
-        matches = _EN_DATETIME_PATTERN.findall(collapsed)
-        if len(matches) < 2:
-            return None
-        try:
-            start = rendered_instant(datetime.strptime(f"{matches[0][0]} {matches[0][1]}", _EN_DATETIME_FMT)).astimezone(UTC)
-            end = rendered_instant(datetime.strptime(f"{matches[1][0]} {matches[1][1]}", _EN_DATETIME_FMT)).astimezone(UTC)
-        except ValueError:
-            return None
-        if end < start:
-            return None
-        return Period(start=start, span=end - start)
 
     def _key(self, block) -> str | None:
         logo = xpath_attr(block, _LOGO_EXPR, "src")
@@ -158,9 +129,7 @@ class GametoraMissions(metaclass=SingletonMeta):
         """One year-index page → mission record dicts. A missing page/blocks for
         the *current* year is tolerated (not published yet); a past year is a
         hard error (the page shape moved under us)."""
-        block_expr = _EN_BLOCK_EXPR if en else _JP_BLOCK_EXPR
         title_expr = _EN_TITLE_EXPR if en else _JP_TITLE_EXPR
-        parse_period = self._parse_en_period if en else self._parse_jp_period
         kind = "EN" if en else "JP"
         try:
             raw = self._uc.get(url, chrome=True, cache=CacheTime.INDEX)
@@ -171,7 +140,7 @@ class GametoraMissions(metaclass=SingletonMeta):
             return []
 
         main = xpath_first(html.fromstring(raw), _MAIN_EXPR)
-        blocks = xpath_all(main, block_expr) if main is not None else []
+        blocks = xpath_all(main, _BLOCK_EXPR) if main is not None else []
         if not blocks:
             if year < current_year:
                 raise ValueError(f"{kind} missions: no blocks on {url}")
@@ -189,7 +158,7 @@ class GametoraMissions(metaclass=SingletonMeta):
             if not title:
                 logger.warning("%s mission %s missing title, skipping", kind, key)
                 continue
-            period = parse_period(block.text_content())
+            period = self._parse_period(block, en=en)
             if period is None:
                 logger.warning("%s mission %s unparseable dates, skipping", kind, key)
                 continue

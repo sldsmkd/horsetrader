@@ -81,3 +81,55 @@ def parse_period(raw_text: str) -> Period:
     start = parse_date(match.group("start"))
     end = parse_date(match.group("end"))
     return Period(start=start, span=end - start)
+
+
+# Gametora's 2026-12 redesign renders event windows as a definition list —
+# `<dl><div><dt>Start</dt><dd>24 Feb 2023 3:00</dd></div>…</dl>` (EN) or
+# `<dt>開始</dt><dd>2023年12月22日 20:00</dd>` (JA) — formatted client-side, so
+# the values are rendered wall-clocks in the pinned Chrome timezone.
+_DL_FIELD_EXPR = './/dl//div[dt[normalize-space(text())="{label}"]]/dd'
+_EN_RENDERED_PATTERN = re.compile(
+    r"^(?P<day>\d{1,2}) (?P<month>[A-Za-z]{3,9})\.? (?P<year>\d{4}),? "
+    r"(?P<hour>\d{1,2}):(?P<minute>\d{2})$"
+)
+_JA_RENDERED_PATTERN = re.compile(
+    r"^(?P<year>\d{4})年(?P<month>\d{1,2})月(?P<day>\d{1,2})日 "
+    r"(?P<hour>\d{1,2}):(?P<minute>\d{2})$"
+)
+DL_LABELS_EN = ("Start", "End")
+DL_LABELS_JA = ("開始", "終了")
+
+
+def _parse_rendered_wall_clock(text: str) -> datetime:
+    if m := _JA_RENDERED_PATTERN.match(text):
+        month = int(m.group("month"))
+    elif m := _EN_RENDERED_PATTERN.match(text):
+        month = _MONTHS.get(m.group("month").lower())
+        if month is None:
+            raise ValueError(f"Unknown month token in Gametora datetime: {text!r}")
+    else:
+        raise ValueError(f"Cannot parse Gametora rendered datetime: {text!r}")
+    return datetime(
+        int(m.group("year")), month, int(m.group("day")),
+        int(m.group("hour")), int(m.group("minute")),
+    )
+
+
+def rendered_dl_period(node, labels: tuple[str, str], zone) -> Period:
+    """The `Period` from a node's rendered Start/End definition list, in `zone`.
+
+    `labels` is the (start, end) `<dt>` text — `DL_LABELS_EN` or
+    `DL_LABELS_JA`. Raises ValueError when a field is missing, unparseable, or
+    the end isn't after the start.
+    """
+    instants: list[datetime] = []
+    for label in labels:
+        fields = node.xpath(_DL_FIELD_EXPR.format(label=label))
+        if not fields:
+            raise ValueError(f"missing {label} field")
+        text = " ".join(fields[0].text_content().replace("\xa0", " ").split())
+        instants.append(rendered_instant(_parse_rendered_wall_clock(text)).astimezone(zone))
+    start, end = instants
+    if end <= start:
+        raise ValueError(f"end {end} is not after start {start}")
+    return Period(start=start, span=end - start)
